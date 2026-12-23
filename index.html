@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>航海 ETA</title>
+<style>
+body{font:16px/1.5 sans-serif;max-width:640px;margin:auto;padding:16px;background:#0d2436;color:#e6f0f5}
+input,select,button{font:inherit;padding:6px;margin:3px;border-radius:4px;border:1px solid #5b7f95;background:#fff;color:#000}
+input{width:5.5em}h2{font-size:1.1em;border-bottom:1px solid #5b7f95;margin-top:22px}pre{white-space:pre-wrap;font:inherit}
+</style></head><body>
+<h2>1 导入航线 (.rtz)</h2><input type="file" id="file" style="width:100%"><div id="info">未导入</div>
+<h2>2 本船位置</h2>
+<div>度分<br>
+<input id="ad" inputmode="numeric">°<input id="am" inputmode="decimal">'<select id="ah"><option>N<option>S</select><br>
+<input id="od" inputmode="numeric">°<input id="om" inputmode="decimal">'<select id="oh"><option>E<option>W</select></div>
+<div>十进制度<br>
+<input id="a2" inputmode="decimal">°<select id="ah2"><option>N<option>S</select><br>
+<input id="o2" inputmode="decimal">°<select id="oh2"><option>E<option>W</select></div>
+<h2>3 计算</h2>
+目的航路点 <select id="wp" style="max-width:100%"></select><br>静水航速 <input id="v" value="10" inputmode="decimal">节
+<button id="go">计算 ETA</button><pre id="out"></pre>
+<script>
+const $=i=>document.getElementById(i),R=3440.065,D=Math.PI/180;
+const norm=x=>((x+540)%360)-180;
+function gc(a,b){const h=Math.sin((b[0]-a[0])*D/2)**2+Math.cos(a[0]*D)*Math.cos(b[0]*D)*Math.sin((b[1]-a[1])*D/2)**2;return 2*R*Math.asin(Math.min(1,Math.sqrt(h)))}
+function inter(a,b,f,ortho){
+ if(ortho){const d=gc(a,b)/R;if(d<1e-9)return a;
+  const A=Math.sin((1-f)*d)/Math.sin(d),B=Math.sin(f*d)/Math.sin(d),v=p=>[Math.cos(p[0]*D)*Math.cos(p[1]*D),Math.cos(p[0]*D)*Math.sin(p[1]*D),Math.sin(p[0]*D)];
+  const p=v(a),q=v(b),x=A*p[0]+B*q[0],y=A*p[1]+B*q[1],z=A*p[2]+B*q[2];
+  return[Math.atan2(z,Math.hypot(x,y))/D,Math.atan2(y,x)/D]}
+ const psi=l=>Math.log(Math.tan(Math.PI/4+l*D/2)),lat=a[0]+f*(b[0]-a[0]),dp=psi(b[0])-psi(a[0]);
+ const k=Math.abs(dp)<1e-9?f:(psi(lat)-psi(a[0]))/dp;
+ return[lat,norm(a[1]+norm(b[1]-a[1])*k)]}
+let pts=[],wps=[];
+$('file').onchange=async e=>{
+ try{
+  const x=new DOMParser().parseFromString(await e.target.files[0].text(),'application/xml');
+  const tag=(n,t)=>n.getElementsByTagNameNS('*',t);
+  const dw=tag(x,'defaultWaypoint')[0],dl=dw&&tag(dw,'leg')[0];
+  const def=(dl&&dl.getAttribute('geometryType'))||'Loxodrome';
+  wps=[...tag(x,'waypoint')].map(w=>{const p=tag(w,'position')[0],l=tag(w,'leg')[0];
+   return{id:w.getAttribute('id'),name:w.getAttribute('name')||'',p:[+p.getAttribute('lat'),+p.getAttribute('lon')],
+   ortho:((l&&l.getAttribute('geometryType'))||def)==='Orthodrome'}});
+  if(wps.length<2)throw 0;
+  pts=[{p:wps[0].p,s:0}];wps[0].s=0;
+  for(let i=1;i<wps.length;i++){const a=wps[i-1].p,b=wps[i].p,n=Math.max(1,Math.ceil(gc(a,b)));
+   for(let j=1;j<=n;j++){const p=inter(a,b,j/n,wps[i].ortho),q=pts[pts.length-1];pts.push({p,s:q.s+gc(q.p,p)})}
+   wps[i].s=pts[pts.length-1].s}
+  $('wp').replaceChildren(...wps.map((w,i)=>new Option(`WPT ${w.id} ${w.name}`,i)));
+  $('info').textContent=`${wps.length} 个航路点，全程 ${wps[wps.length-1].s.toFixed(1)} 海里`;
+ }catch{wps=[];$('wp').replaceChildren();$('info').textContent='无法读取，请确认是 RTZ 航线文件'}
+};
+function fromDM(){for(const[d,m,h,o,oh]of[['ad','am','ah','a2','ah2'],['od','om','oh','o2','oh2']]){
+ $(o).value=$(d).value===''?'':(+$(d).value+(+$(m).value)/60).toFixed(4);$(oh).value=$(h).value}}
+function fromDec(){for(const[d,m,h,o,oh]of[['ad','am','ah','a2','ah2'],['od','om','oh','o2','oh2']]){
+ if($(o).value===''){$(d).value=$(m).value=''}else{const t=Math.round(Math.abs(+$(o).value)*6000);
+ $(d).value=Math.floor(t/6000);$(m).value=((t%6000)/100).toFixed(2)}$(h).value=$(oh).value}}
+['ad','am','ah','od','om','oh'].forEach(i=>$(i).oninput=fromDM);
+['a2','ah2','o2','oh2'].forEach(i=>$(i).oninput=fromDec);
+function at(s){let i=1;while(i<pts.length-1&&pts[i].s<s)i++;const a=pts[i-1],b=pts[i];return inter(a.p,b.p,(s-a.s)/((b.s-a.s)||1),true)}
+$('go').onclick=()=>{
+ const say=t=>$('out').textContent=t;
+ if(!wps.length)return say('请先导入航线');
+ const la=+$('a2').value,lo=+$('o2').value,v=+$('v').value;
+ if($('a2').value===''||$('o2').value===''||!(la>=0&&la<=90&&lo>=0&&lo<=180)||+$('am').value>=60||+$('om').value>=60)return say('请检查船位');
+ if(!(v>0))return say('请输入航速');
+ const P=[$('ah2').value==='S'?-la:la,$('oh2').value==='W'?-lo:lo],c=Math.cos(P[0]*D);
+ let best={x:1e9};
+ for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i];
+  const ax=norm(a.p[1]-P[1])*c,ay=a.p[0]-P[0],dx=norm(b.p[1]-a.p[1])*c,dy=b.p[0]-a.p[0];
+  const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/((dx*dx+dy*dy)||1)));
+  const x=gc(P,inter(a.p,b.p,t,true));if(x<best.x)best={x,s:a.s+t*(b.s-a.s)}}
+ const T=wps[$('wp').value];
+ if(best.s>=T.s-0.1)return say('本船已通过或位于该航路点');
+ let dist=T.s-best.s,note='按垂直投影点沿航线计算';
+ if(best.x>10){const s1=Math.min(best.s+best.x/Math.tan(15*D),T.s);dist=gc(P,at(s1))+T.s-s1;note='偏航超过10海里，按约15°缓慢靠回航线计算'}
+ const h=dist/v,eta=new Date(Date.now()+h*36e5);
+ say(`偏航距离 ${best.x.toFixed(1)} 海里\n${note}\n剩余航程 ${dist.toFixed(1)} 海里\n航行时间 ${(h/24).toFixed(2)} 天\nETA(本机时间) ${eta.toLocaleString('zh-CN',{hour12:false})}\nETA(UTC) ${eta.toISOString().slice(0,16).replace('T',' ')}\n注意：尚未计入风浪流，仅供参考，不作导航依据`);
+};
+</script></body></html>
